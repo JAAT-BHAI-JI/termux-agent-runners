@@ -1,0 +1,18 @@
+#!/data/data/com.termux/files/usr/bin/sh
+IS_UPDATE=0
+UPDATE_ARGS=""
+for arg in "$@"; do
+  if [ "$arg" = "update" ]; then
+    IS_UPDATE=1
+  elif [ "$arg" = "--check" ] || [ "$arg" = "-c" ] || [ "$arg" = "--force" ] || [ "$arg" = "-f" ]; then
+    UPDATE_ARGS="$UPDATE_ARGS $arg"
+  fi
+done
+
+if [ "$IS_UPDATE" -eq 1 ]; then
+  exec /data/data/com.termux/files/home/.local/bin/omp-update $UPDATE_ARGS
+fi
+
+exec env -u LD_PRELOAD UV_THREADPOOL_SIZE=2 "/data/data/com.termux/files/home/bin/omp-runtime/omp" \
+  --library-path "/data/data/com.termux/files/usr/glibc/lib" \
+  "/data/data/com.termux/files/home/bin/omp.bin" "$@"

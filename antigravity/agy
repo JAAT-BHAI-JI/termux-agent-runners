@@ -1,0 +1,14 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# Cap V8/Node memory for this process
+export NODE_OPTIONS="--max-old-space-size=128"
+export UV_THREADPOOL_SIZE=2
+
+# Kill older duplicate agy processes if more than 1 is already running
+PIDS=($(pgrep -f "agy.real"))
+if [ ${#PIDS[@]} -ge 2 ]; then
+    for pid in "${PIDS[@]:0:${#PIDS[@]}-1}"; do
+        kill -9 "$pid" 2>/dev/null
+    done
+fi
+
+exec "${0}.real" "$@"

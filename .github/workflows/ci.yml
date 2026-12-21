@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Syntax check POSIX shell scripts
+        run: sh -n omp/omp opencode/opencode
+
+      - name: Syntax check Bash scripts
+        run: bash -n omp/omp-update antigravity/agy antigravity/agy-acp-termux.sh antigravity/agy-kimi install.sh
+
+      - name: Syntax check JavaScript extension
+        run: node --check omp/extensions/android-file-picker.js

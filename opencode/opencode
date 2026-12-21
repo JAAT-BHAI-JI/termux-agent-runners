@@ -1,0 +1,170 @@
+#!/data/data/com.termux/files/usr/bin/sh
+LD="/data/data/com.termux/files/usr/glibc/lib/ld-linux-aarch64.so.1"
+LIB_PATH="/data/data/com.termux/files/usr/glibc/lib"
+RUNTIME_DIR="/data/data/com.termux/files/home/bin/opencode-runtime"
+BIN="$RUNTIME_DIR/bin/opencode"
+PORT="${OPENCODE_PORT:-4096}"
+PASS="${OPENCODE_PASSWORD:-opencode-local}"
+TMP_DIR="${TMPDIR:-/data/data/com.termux/files/usr/tmp}"
+LOG="$TMP_DIR/opencode-serve.log"
+PID_FILE="$TMP_DIR/opencode-serve.pid"
+
+export TMPDIR="$TMP_DIR"
+
+run_bin() {
+  exec env -u LD_PRELOAD UV_THREADPOOL_SIZE=2 \
+    "$LD" --library-path "$LIB_PATH" "$BIN" "$@"
+}
+
+is_running() {
+  curl -s -o /dev/null "http://127.0.0.1:$PORT/" 2>/dev/null
+}
+
+start_server() {
+  if is_running; then
+    return 0
+  fi
+  nohup env -u LD_PRELOAD UV_THREADPOOL_SIZE=2 OPENCODE_SERVER_PASSWORD="$PASS" \
+    "$LD" --library-path "$LIB_PATH" "$BIN" serve --port "$PORT" \
+    >"$LOG" 2>&1 </dev/null &
+  echo "$!" >"$PID_FILE"
+
+  i=0
+  while [ "$i" -lt 50 ]; do
+    if is_running; then
+      return 0
+    fi
+    sleep 0.2
+    i=$((i + 1))
+  done
+  echo "opencode: background server failed to start (see $LOG)" >&2
+  return 1
+}
+
+stop_server() {
+  if [ -f "$PID_FILE" ]; then
+    pid=$(cat "$PID_FILE" 2>/dev/null)
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      kill "$pid" 2>/dev/null || true
+    fi
+    rm -f "$PID_FILE"
+  fi
+  pkill -f "opencode-runtime/bin/opencode serve" 2>/dev/null || true
+}
+
+has_help_flag() {
+  for arg in "$@"; do
+    case "$arg" in
+      --help|-h) return 0 ;;
+    esac
+  done
+  return 1
+}
+
+# Handle `opencode update` / `opencode upgrade`
+case "${1:-}" in
+  update|upgrade)
+    if ! has_help_flag "$@"; then
+      shift
+      CHECK_ONLY=0
+      TARGET_VER=""
+      for arg in "$@"; do
+        case "$arg" in
+          --check|-c) CHECK_ONLY=1 ;;
+          -*) ;;
+          *) TARGET_VER="$arg" ;;
+        esac
+      done
+
+      PKG="@opencode/cli-linux-arm64"
+      if [ -n "$TARGET_VER" ]; then
+        PKG="$PKG@$TARGET_VER"
+      fi
+
+      CUR_VER=$(env -u LD_PRELOAD UV_THREADPOOL_SIZE=2 "$LD" --library-path "$LIB_PATH" "$BIN" --version 2>/dev/null | awk '{print $NF}' | sed 's/^v//')
+      LATEST_VER=$(npm view "$PKG" version 2>/dev/null) || {
+        echo "opencode: failed to query npm for $PKG" >&2
+        exit 1
+      }
+
+      echo "Current: ${CUR_VER:-unknown} | Target: $LATEST_VER"
+      if [ "$CHECK_ONLY" -eq 1 ]; then
+        exit 0
+      fi
+      if [ "$CUR_VER" = "$LATEST_VER" ]; then
+        echo "Already up to date."
+        exit 0
+      fi
+
+      TARBALL=$(npm view "$PKG" dist.tarball 2>/dev/null) || {
+        echo "opencode: failed to get tarball URL for $PKG" >&2
+        exit 1
+      }
+
+      stop_server
+      echo "Downloading $PKG..."
+      curl -fsSL "$TARBALL" | tar -xz -C "$RUNTIME_DIR" --strip-components=1 || {
+        echo "opencode: update failed" >&2
+        exit 1
+      }
+      echo "Updated to: $(env -u LD_PRELOAD UV_THREADPOOL_SIZE=2 "$LD" --library-path "$LIB_PATH" "$BIN" --version)"
+      exit 0
+    fi
+    ;;
+  service)
+    if ! has_help_flag "$@"; then
+      case "${2:-}" in
+        status)
+          if is_running; then
+            pid=$(cat "$PID_FILE" 2>/dev/null || true)
+            echo "opencode server: running on http://127.0.0.1:$PORT${pid:+ (pid $pid)}"
+            exit 0
+          else
+            echo "opencode server: stopped"
+            exit 1
+          fi
+          ;;
+        start)
+          start_server && echo "opencode server: started on http://127.0.0.1:$PORT"
+          exit $?
+          ;;
+        stop)
+          stop_server
+          echo "opencode server: stopped"
+          exit 0
+          ;;
+        restart)
+          stop_server
+          sleep 0.5
+          start_server && echo "opencode server: restarted on http://127.0.0.1:$PORT"
+          exit $?
+          ;;
+      esac
+    fi
+    ;;
+esac
+
+# Pass through commands/flags that don't use --server
+USE_SERVER=1
+case "${1:-}" in
+  serve|service|upgrade|update|uninstall|acp|pair|machine|reload)
+    USE_SERVER=0
+    ;;
+esac
+
+for arg in "$@"; do
+  case "$arg" in
+    --help|-h|--version|-v|--wizard|--completions|--server|--server=*|--standalone)
+      USE_SERVER=0
+      ;;
+  esac
+done
+
+if [ "$USE_SERVER" -eq 0 ]; then
+  run_bin "$@"
+fi
+
+start_server || exit 1
+
+exec env -u LD_PRELOAD UV_THREADPOOL_SIZE=2 OPENCODE_PASSWORD="$PASS" \
+  "$LD" --library-path "$LIB_PATH" "$BIN" --server "http://127.0.0.1:$PORT" "$@"

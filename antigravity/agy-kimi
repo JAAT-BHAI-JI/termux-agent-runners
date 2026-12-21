@@ -1,0 +1,32 @@
+#!/bin/bash
+# Antigravity + Kimi K3 + Billion-Context Launcher
+
+PROXY_SCRIPT="$HOME/.config/antigravity/kimi_proxy.py"
+BILI_BIN="$HOME/.local/bin/bili"
+LOG_DIR="$HOME/.config/antigravity"
+mkdir -p "$LOG_DIR"
+
+# 1. Start billion-context daemon (port 8787) if not running
+if ! lsof -i :8787 > /dev/null 2>&1 && ! pgrep -f "bili start" > /dev/null 2>&1; then
+    nohup "$BILI_BIN" start --port 8787 > "$LOG_DIR/bili.log" 2>&1 &
+    for i in {1..15}; do
+        if lsof -i :8787 > /dev/null 2>&1; then break; fi
+        sleep 0.2
+    done
+fi
+
+# 2. Start kimi bridge (port 8765) if not running
+if ! lsof -i :8765 > /dev/null 2>&1 && ! pgrep -f "kimi_proxy.py" > /dev/null 2>&1; then
+    nohup python3 "$PROXY_SCRIPT" 8765 > "$LOG_DIR/proxy.log" 2>&1 &
+    for i in {1..15}; do
+        if lsof -i :8765 > /dev/null 2>&1; then break; fi
+        sleep 0.2
+    done
+fi
+
+# 3. Route Antigravity through the optimized pipeline
+export AGY_LLM_GATEWAY_URL="${AGY_LLM_GATEWAY_URL:-http://127.0.0.1:8765/v1}"
+export AGY_LLM_GATEWAY_API_KEY="${AGY_LLM_GATEWAY_API_KEY:?Set AGY_LLM_GATEWAY_API_KEY before running agy-kimi}"
+export AGY_LLM_GATEWAY_WIRE_PROTOCOL="${AGY_LLM_GATEWAY_WIRE_PROTOCOL:-openai}"
+
+exec agy "$@"
